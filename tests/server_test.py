@@ -1,6 +1,9 @@
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 from fastmcp.exceptions import McpError, ToolError
 from pydantic import AnyUrl
+from pymodbus.pdu.file_message import FileRecord
 from starlette.requests import Request
 
 
@@ -376,6 +379,120 @@ async def test_mask_write_register(server, mcp, client):
                 "and_mask": 0xFFFF,
                 "or_mask": 0x0000,
                 "unit": 1,
+            },
+        )
+    assert "Error calling tool" in str(e.value)
+
+
+@pytest.mark.asyncio
+async def test_read_file_record(client, monkeypatch):
+    """Test read_file_record tool."""
+    response = MagicMock()
+    response.isError.return_value = False
+    response.records = [
+        FileRecord(
+            file_number=1,
+            record_number=0,
+            record_data=b"\x00\x64\x00\xc8\x01\x2c",
+        )
+    ]
+
+    modbus = AsyncMock()
+    modbus.read_file_record.return_value = response
+
+    connection = MagicMock()
+    connection.__aenter__ = AsyncMock(return_value=modbus)
+    connection.__aexit__ = AsyncMock(return_value=None)
+
+    monkeypatch.setattr(
+        "modbus_mcp.server.AsyncModbusTcpClient",
+        MagicMock(return_value=connection),
+    )
+
+    result = await client.call_tool(
+        "read_file_record",
+        {
+            "file_number": 1,
+            "record_number": 0,
+            "count": 3,
+            "host": "127.0.0.1",
+            "port": 5020,
+            "unit": 1,
+        },
+    )
+    assert len(result.content) == 1
+    assert result.content[0].text == "100,200,300"
+
+    args, kwargs = modbus.read_file_record.call_args
+    assert kwargs["device_id"] == 1
+    assert len(args[0]) == 1
+    assert args[0][0].file_number == 1
+    assert args[0][0].record_number == 0
+    assert args[0][0].record_length == 3
+
+    response.isError.return_value = True
+
+    with pytest.raises(ToolError) as e:
+        await client.call_tool(
+            "read_file_record",
+            {
+                "file_number": 1,
+                "record_number": 0,
+                "count": 3,
+            },
+        )
+    assert "Error calling tool" in str(e.value)
+
+
+@pytest.mark.asyncio
+async def test_write_file_record(client, monkeypatch):
+    """Test write_file_record tool."""
+    response = MagicMock()
+    response.isError.return_value = False
+
+    modbus = AsyncMock()
+    modbus.write_file_record.return_value = response
+
+    connection = MagicMock()
+    connection.__aenter__ = AsyncMock(return_value=modbus)
+    connection.__aexit__ = AsyncMock(return_value=None)
+
+    monkeypatch.setattr(
+        "modbus_mcp.server.AsyncModbusTcpClient",
+        MagicMock(return_value=connection),
+    )
+
+    result = await client.call_tool(
+        "write_file_record",
+        {
+            "file_number": 1,
+            "record_number": 0,
+            "data": [100, 200, 300],
+            "host": "127.0.0.1",
+            "port": 5020,
+            "unit": 1,
+        },
+    )
+    assert len(result.content) == 1
+    assert "succeeded" in result.content[0].text
+
+    args, kwargs = modbus.write_file_record.call_args
+    assert kwargs["device_id"] == 1
+    assert len(args[0]) == 1
+    assert args[0][0].file_number == 1
+    assert args[0][0].record_number == 0
+    assert args[0][0].record_length == 3
+    assert args[0][0].record_data == b"\x00\x64\x00\xc8\x01\x2c"
+
+    response.isError.return_value = True
+
+    with pytest.raises(ToolError) as e:
+        await client.call_tool(
+            "write_file_record",
+            {
+                "file_number": 1,
+                "record_number": 0,
+                "data": [100, 200, 300],
             },
         )
     assert "Error calling tool" in str(e.value)
