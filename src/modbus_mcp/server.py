@@ -1,7 +1,10 @@
+import struct
+
 from fastmcp import FastMCP
 from fastmcp.prompts import Message
 from fastmcp.resources import ResourceTemplate
 from pymodbus.client import AsyncModbusTcpClient
+from pymodbus.pdu.file_message import FileRecord
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -120,6 +123,24 @@ class ModbusMCP(FastMCP):
             self.mask_write_register,
             annotations={
                 "title": "Mask Write Register",
+                "readOnlyHint": False,
+                "openWorldHint": True,
+            },
+        )
+
+        self.tool(
+            self.read_file_record,
+            annotations={
+                "title": "Read File Record",
+                "readOnlyHint": True,
+                "openWorldHint": True,
+            },
+        )
+
+        self.tool(
+            self.write_file_record,
+            annotations={
+                "title": "Write File Record",
                 "readOnlyHint": False,
                 "openWorldHint": True,
             },
@@ -379,6 +400,69 @@ class ModbusMCP(FastMCP):
                         f"Could not mask write to {address} on {host}:{port}"
                     )
                 return f"Mask write to {address} on {host}:{port} has succedeed"
+        except Exception as e:
+            raise RuntimeError(f"{e}") from e
+
+    async def read_file_record(
+        self,
+        file_number: int = 1,
+        record_number: int = 0,
+        count: int = 1,
+        name: str | None = None,
+        host: str | None = None,
+        port: int | None = None,
+        unit: int | None = None,
+    ) -> str:
+        """Reads one or more 16-bit words from a file record on a remote unit."""
+        try:
+            host, port, unit = get_device(self.settings, name, host, port, unit)
+            record = FileRecord(
+                file_number=file_number,
+                record_number=record_number,
+                record_length=count * 2,
+            )
+            async with AsyncModbusTcpClient(host, port=port) as client:
+                res = await client.read_file_record([record], device_id=unit)
+                if res.isError():
+                    raise RuntimeError(
+                        f"Could not read file {file_number}, "
+                        f"record {record_number} from {host}:{port}"
+                    )
+                data = res.records[0].record_data
+                out = struct.unpack(f">{len(data) // 2}H", data)
+                return ",".join(str(x) for x in out)
+        except Exception as e:
+            raise RuntimeError(f"{e}") from e
+
+    async def write_file_record(
+        self,
+        data: list[int],
+        file_number: int = 1,
+        record_number: int = 0,
+        name: str | None = None,
+        host: str | None = None,
+        port: int | None = None,
+        unit: int | None = None,
+    ) -> str:
+        """Writes one or more 16-bit words to a file record on a remote unit."""
+        try:
+            host, port, unit = get_device(self.settings, name, host, port, unit)
+            record = FileRecord(
+                file_number=file_number,
+                record_number=record_number,
+                record_data=struct.pack(f">{len(data)}H", *data),
+            )
+            async with AsyncModbusTcpClient(host, port=port) as client:
+                res = await client.write_file_record([record], device_id=unit)
+                if res.isError():
+                    raise RuntimeError(
+                        f"Could not write file {file_number}, "
+                        f"record {record_number} on {host}:{port}"
+                    )
+                return (
+                    f"Write to file {file_number}, record {record_number} "
+                    f"on {host}:{port} has succeeded"
+                )
         except Exception as e:
             raise RuntimeError(f"{e}") from e
 
